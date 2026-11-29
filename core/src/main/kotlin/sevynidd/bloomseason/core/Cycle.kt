@@ -12,6 +12,8 @@ const val DEFAULT_PERIOD_LENGTH = 5
 const val DEFAULT_SD = 3.0
 const val RECENT_CYCLES = 6
 const val MIN_CYCLES_FOR_ESTIMATE = 3
+/** So viele Zyklen nach der letzten Periode reicht die Vorhersage, etwa zwei Jahre. */
+const val PREDICTION_HORIZON_CYCLES = 26
 val VALID_CYCLE_LENGTHS = 15..60
 
 enum class Season { WINTER, SPRING, SUMMER, AUTUMN }
@@ -66,6 +68,22 @@ data class Prediction(
     val confidence: Confidence,
 ) {
     val usesDefaults: Boolean get() = basedOnCycles < MIN_CYCLES_FOR_ESTIMATE
+
+    /**
+     * Erwartetes Fenster für den Beginn der k-ten folgenden Periode (k = 1 ist die nächste). Die Unsicherheit wächst
+     * mit der Wurzel von k, weil sich die Abweichungen der Zyklen addieren.
+     */
+    fun windowAhead(k: Int): ClosedRange<LocalDate> {
+        val expected = lastStart.plusDays(k.toLong() * cycleLength)
+        val half = max(1, ceil(1.25 * sd * sqrt(k.toDouble())).toInt()).coerceAtMost(cycleLength / 2 - 1).toLong()
+        return expected.minusDays(half)..expected.plusDays(half)
+    }
+
+    /** Liegt das Datum im erwarteten Fenster einer der kommenden Perioden? */
+    fun isInExpectedWindow(date: LocalDate): Boolean {
+        val k = daysBetween(lastStart, date) / cycleLength
+        return (k..k + 1).any { it in 1..PREDICTION_HORIZON_CYCLES && date in windowAhead(it) }
+    }
 }
 
 fun daysBetween(from: LocalDate, to: LocalDate): Int = ChronoUnit.DAYS.between(from, to).toInt()
@@ -188,8 +206,9 @@ class CycleModel(val periods: List<Period>, val today: LocalDate) {
             return DayPhase(seasonOfDay(day, length, periodLength), day, length, date.isAfter(today))
         }
         if (!date.isAfter(today)) return DayPhase(Season.AUTUMN, day, length, isProjected = false)
-        val nextDay = daysBetween(prediction.expectedStart, date) + 1
-        return if (nextDay in 1..length) {
+        val ahead = daysBetween(period.start, date) / length
+        val nextDay = daysBetween(period.start, date) % length + 1
+        return if (ahead <= PREDICTION_HORIZON_CYCLES) {
             DayPhase(seasonOfDay(nextDay, length, prediction.periodLength), nextDay, length, isProjected = true)
         } else {
             null

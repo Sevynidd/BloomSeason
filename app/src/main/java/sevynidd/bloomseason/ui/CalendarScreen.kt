@@ -197,7 +197,7 @@ private fun cellInfo(state: AppState, date: LocalDate, month: YearMonth): CellIn
         else -> Band.NONE
     }
     val predicted = !period && prediction != null && date.isAfter(state.today.minusDays(1)) &&
-        !date.isBefore(prediction.earliest) && !date.isAfter(prediction.latest)
+        prediction.isInExpectedWindow(date)
     return CellInfo(
         date = date,
         inMonth = YearMonth.from(date) == month,
